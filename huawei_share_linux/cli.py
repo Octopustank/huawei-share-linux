@@ -47,7 +47,8 @@ def _dbus_client_command(args):
         if args.command == 'status':
             print(iface.GetState())
             return 0
-        payload = json.dumps([str(path) for path in args.files], ensure_ascii=False)
+        payload = json.dumps([str(Path(path).expanduser().resolve()) for path in args.files],
+                              ensure_ascii=False)
         result = iface.RequestSend(payload)
         value = json.loads(result)
         if isinstance(value, dict) and value.get('error'):
