@@ -43,7 +43,9 @@ class HuaweiService:
         self._event_sink = None
         self._started = False
         self._approvals = {}
+        self._pending_sends = {}
         self._last_transfer = None
+        self._event_seq = 0
 
     def set_event_sink(self, sink):
         """sink(name: str, payload: dict) is called from the asyncio thread."""
@@ -56,30 +58,33 @@ class HuaweiService:
             except Exception:
                 pass
 
+    def _next_event(self):
+        self._event_seq += 1
+        return self._event_seq
+
     def _on_engine_event(self, session, state, extra):
         direction = session.get('direction')
         if state == 'received':
-            self._last_transfer = {'direction': 'receive', 'state': 'complete', **extra}
-            self._emit('TransferFinished', {
-                'direction': 'receive', 'ok': True,
-                'count': extra.get('count', 0), 'total': extra.get('total', 0),
-                'files': extra.get('files', []),
-                'peer': session.get('peer', ''),
-            })
+            seq = self._next_event()
+            payload = {'seq': seq, 'direction': 'receive', 'ok': True,
+                       'count': extra.get('count', 0), 'total': extra.get('total', 0),
+                       'files': extra.get('files', []), 'peer': session.get('peer', '')}
+            self._last_transfer = {**payload, 'state': 'complete'}
+            self._emit('TransferFinished', payload)
         elif state in ('failed', 'declined', 'cancelled'):
-            self._last_transfer = {'direction': direction, 'state': state, **extra}
-            self._emit('TransferFinished', {
-                'direction': direction or 'receive', 'ok': False,
-                'state': state, 'detail': extra.get('detail', ''),
-                'peer': session.get('peer', ''),
-            })
+            seq = self._next_event()
+            payload = {'seq': seq, 'direction': direction or 'receive', 'ok': False,
+                       'state': state, 'detail': extra.get('detail', ''),
+                       'peer': session.get('peer', '')}
+            self._last_transfer = payload
+            self._emit('TransferFinished', payload)
         elif direction == 'send' and state == 'complete':
-            self._last_transfer = {'direction': 'send', 'state': 'complete', **extra}
-            self._emit('TransferFinished', {
-                'direction': 'send', 'ok': True,
-                'count': extra.get('count', 0), 'total': extra.get('total', 0),
-                'peer': session.get('peer', ''),
-            })
+            seq = self._next_event()
+            payload = {'seq': seq, 'direction': 'send', 'ok': True,
+                       'count': extra.get('count', 0), 'total': extra.get('total', 0),
+                       'peer': session.get('peer', '')}
+            self._last_transfer = {**payload, 'state': 'complete'}
+            self._emit('TransferFinished', payload)
         else:
             self._emit('StateChanged', self.get_state())
 
@@ -161,6 +166,8 @@ class HuaweiService:
             'trusted_count': len(self.engine.trust_store.entries()) if self.engine and self.engine.trust_store else 0,
             'peers': peers,
             'busy': bool(self.engine.busy) if self.engine else False,
+            'pending_approvals': [dict(value[2]) for value in self._approvals.values()],
+            'pending_sends': list(self._pending_sends.values()),
             'last_transfer': self._last_transfer,
         }
 
@@ -181,32 +188,39 @@ class HuaweiService:
         if not paths:
             raise ValueError('没有可选择发送的文件')
         request_id = uuid.uuid4().hex
-        self._emit('SendRequested', {
+        payload = {
             'id': request_id,
             'files': [str(path) for path in paths],
             'names': [path.name for path in paths],
-        })
+        }
+        self._pending_sends[request_id] = payload
+        self._emit('SendRequested', payload)
         return request_id
 
-    def begin_send(self, uris, peer_id):
+    def begin_send(self, uris, peer_id, request_id=None):
         paths = _paths(uris)
         if not paths:
             raise ValueError('没有可选择发送的文件')
-        request_id = uuid.uuid4().hex
+        request_id = request_id or uuid.uuid4().hex
+        self._pending_sends.pop(request_id, None)
         self._loop.call_soon_threadsafe(lambda: self._loop.create_task(self._send(request_id, paths, peer_id)))
         return request_id
 
     async def _send(self, request_id, paths, peer_id):
         peer = next((p for p in self.runtime.visible_peers() if p['id'] == peer_id), None)
         if peer is None:
-            self._emit('TransferFinished', {'direction': 'send', 'ok': False, 'state': 'failed',
-                                            'detail': 'device unavailable', 'peer': ''})
+            payload = {'seq': self._next_event(), 'direction': 'send', 'ok': False,
+                       'state': 'failed', 'detail': 'device unavailable', 'peer': ''}
+            self._last_transfer = payload
+            self._emit('TransferFinished', payload)
             return
         try:
             await self.runtime.send(peer_id, paths, peer.get('name') or 'Huawei', request_id)
         except Exception as error:
-            self._emit('TransferFinished', {'direction': 'send', 'ok': False, 'state': 'failed',
-                                            'detail': str(error), 'peer': peer.get('name', '')})
+            payload = {'seq': self._next_event(), 'direction': 'send', 'ok': False,
+                       'state': 'failed', 'detail': str(error), 'peer': peer.get('name', '')}
+            self._last_transfer = payload
+            self._emit('TransferFinished', payload)
 
     async def _approve(self, session, offer):
         identifier = session.get('device_identifier') or ''
@@ -220,15 +234,16 @@ class HuaweiService:
             return True
         request_id = uuid.uuid4().hex
         future = self._loop.create_future()
-        self._approvals[request_id] = (future, session)
-        self._emit('ApprovalRequested', {
+        approval = {
             'id': request_id,
             'peer': session.get('peer', ''),
             'fingerprint': identifier,
             'short_fingerprint': short(identifier) if identifier else '',
             'count': session.get('count', 0),
             'total': int(offer.get('totalSize') or 0),
-        })
+        }
+        self._approvals[request_id] = (future, session, approval)
+        self._emit('ApprovalRequested', approval)
         try:
             action = await asyncio.wait_for(future, timeout=120)
         except asyncio.TimeoutError:
@@ -244,7 +259,7 @@ class HuaweiService:
         entry = self._approvals.get(request_id)
         if entry is None:
             return False
-        future, _ = entry
+        future, _session, _approval = entry
         if action not in ('trust', 'once', 'reject'):
             action = 'reject'
         if not future.done():

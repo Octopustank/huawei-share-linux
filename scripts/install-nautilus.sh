@@ -70,7 +70,8 @@ if [ "$WITH_SERVICE" -eq 1 ]; then
     run install -m 755 "$command_tmp" "$command_dir/huawei-share"
     if [ "$DRY_RUN" -eq 0 ]; then
         systemctl --user daemon-reload || true
-        systemctl --user enable --now huawei-share.service || true
+        systemctl --user enable huawei-share.service || true
+        systemctl --user restart huawei-share.service || true
     fi
     echo "User service installed: $user_unit_dir/huawei-share.service"
     echo "Command wrapper installed: $command_dir/huawei-share (make sure $command_dir is in PATH)"

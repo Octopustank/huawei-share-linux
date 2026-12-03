@@ -16,7 +16,7 @@
 | 方法 | 输入 | 输出 | 说明 |
 | --- | --- | --- | --- |
 | `GetVersion` | 无 | JSON: `api_version`, `service_version`, `backend` | 版本握手 |
-| `GetState` | 无 | JSON: `presence`, `remaining_seconds`, `trusted_count`, `peers`, `busy`, `last_transfer` | 当前状态 |
+| `GetState` | 无 | JSON: `presence`, `remaining_seconds`, `trusted_count`, `peers`, `busy`, `pending_approvals`, `pending_sends`, `last_transfer` | 当前状态；扩展每秒轮询作为信号丢失时的兜底 |
 | `SetPresence` | JSON: `{"mode":"everyone"|"trusted"|"hidden","seconds":600}` | bool | 切换可见状态；`everyone` 可带倒计时 |
 | `ListTrusted` | 无 | JSON 数组: `id`, `name`, `last_seen` | 信任设备 |
 | `RemoveTrusted` | 字符串 `id` | bool | 删除信任设备 |
@@ -31,7 +31,8 @@
 - `StateChanged`：状态变化，负载同 `GetState`。
 - `ApprovalRequested`：有人请求接收；负载包含 `id`, `peer`, `fingerprint`, `short_fingerprint`, `count`, `total`。
 - `SendRequested`：Nautilus/CLI 请求发送；负载包含 `id`, `files`, `names`。
-- `TransferFinished`：发送或接收结束；负载包含 `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。
+- `TransferFinished`：发送或接收结束；负载包含 `seq`, `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。
+- `last_transfer` 同样带 `seq`，扩展用它做轮询去重。
 
 ## 版本策略
 

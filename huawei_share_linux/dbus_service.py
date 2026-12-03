@@ -78,7 +78,8 @@ class HuaweiDBusService(dbus.service.Object):
     def SendFiles(self, payload_json):
         try:
             value = json.loads(payload_json)
-            return self.service.begin_send(value.get('uris', []), value.get('peer_id', ''))
+            return self.service.begin_send(value.get('uris', []), value.get('peer_id', ''),
+                                          value.get('request_id'))
         except Exception as error:
             return json.dumps({'error': str(error)})
 
