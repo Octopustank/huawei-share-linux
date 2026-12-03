@@ -79,25 +79,42 @@ def clipboard_send():
 def pick_files():
     app = Gtk.Application(application_id='io.github.octopustank.HuaweiShare.Picker',
                           flags=Gio.ApplicationFlags.NON_UNIQUE)
+    selected_paths = []
 
     def selected(dialog, result):
         try:
-            model = dialog.open_multiple_finish(result)
-            paths = []
-            for index in range(model.get_n_items()):
-                item = model.get_item(index)
-                path = item.get_path()
-                if path:
-                    paths.append(Path(path))
-            if paths:
-                _request_send(paths)
+            file = dialog.open_finish(result)
+            path = file.get_path() if file else None
+            if not path and file is not None:
+                uri = file.get_uri()
+                if uri.startswith('file://'):
+                    path = unquote(urlparse(uri).path)
+            if path:
+                print(f'[Huawei Share] 选择发送文件: {path}', file=sys.stderr)
+                selected_paths.append(Path(path))
+            else:
+                print('[Huawei Share] 文件选择没有返回本地路径', file=sys.stderr)
         except Exception as error:
             print(f'文件选择失败: {error}', file=sys.stderr)
-        app.quit()
+        finally:
+            app.release()
+            app.quit()
 
     def activate(_app):
+        # Gtk.FileDialog is not a window and does not keep the application
+        # alive by itself; hold it until the dialog callback has run.
+        _app.hold()
         dialog = Gtk.FileDialog(title='选择要发送的文件')
-        dialog.open_multiple(None, None, selected)
+        _app._dialog = dialog
+        try:
+            dialog.open(None, None, selected)
+        except Exception:
+            _app.release()
+            _app.quit()
+            raise
 
     app.connect('activate', activate)
-    return app.run([])
+    status = app.run([])
+    if selected_paths:
+        return 0 if _request_send(selected_paths) else 1
+    return status
