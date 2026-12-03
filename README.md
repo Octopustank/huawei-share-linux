@@ -1,0 +1,155 @@
+# huawei-share-linux
+
+Linux 上的华为分享（Huawei Share）协议原型。目标是在同一局域网里让华为 / 鸿蒙手机、平板与本机直接收发文件，手机端不需要安装额外应用。
+
+当前是原型，不是成熟产品。协议实现来自 anDrop（GPL-3.0-only），Linux 宿主层和命令行是新写的。来源、固定提交和许可证见 `NOTICE.md`。分层见 `docs/architecture.md`，D-Bus 接口见 `docs/interface.md`。
+
+## 现在能做什么
+
+- `receive`：监听华为分享发现，接收手机发来的普通文件。
+- `discover`：列出同一局域网里正在广播的华为设备，用来确认发现是否正常。
+- `send`：发现设备后向手机发送普通文件（发送路径已真机跑通，默认按普通文件发送）。
+- `daemon`：常驻服务，暴露 D-Bus 接口，供 GNOME 扩展、Nautilus 脚本和剪贴板工具调用。
+- `pick-file` / `clipboard-send`：文件选择器和剪贴板发送辅助程序。
+
+不支持文件夹、文本、链接、通讯录或华为账号配对；只传普通文件。首次接收通常需要把手机上的华为分享设为“所有人可见”，之后可以改成“仅分享过的设备可见”。
+
+## 环境
+
+- Linux（本机 Fedora 验证），Python 3.10 以上
+- Python 的 `cryptography` 模块（本机 `/usr/bin/python3` 已带）
+- 桌面集成额外使用系统已有的 Python D-Bus 和 PyGObject/GTK4；不通过 pip 安装，也不要求 root
+- 不需要 root，不需要改 Wi-Fi，不需要蓝牙配对，不需要 Wi-Fi Direct；本实现不主动使用 BLE，手机侧保持系统要求的蓝牙开关即可
+- 防火墙需要放行 UDP 5684 和临时 TCP 端口。Fedora 默认的 `FedoraWorkstation` 区域已经放行 1025–65535 / UDP 和 TCP，通常不用改。
+
+## 验证状态
+
+- anDrop 的 `runtime_check()` 在 Linux 上通过（加密、身份派生）。
+- 本机实际监听了 UDP 5684，并在局域网里发现了 `Octopustank` 手机和 `Octopustank的MatePad Pro` 平板。
+- 用合成手机身份跑通了接收端的 opening、能力协商、RSA 交换和 offer 校验。
+- 真实手机接收已验证：一张 6,186,037 字节的照片完整保存到默认下载目录（当时是 `~/Downloads/HuaweiShare`，现在默认改为 `~/Downloads`）。
+- 发送路径已真机跑通：一张 6,186,037 字节的 JPEG 从本机发送到手机，DFile 完成；手机端文件管理可打开，图库显示差异见“已知限制”。
+
+## 运行
+
+在项目目录执行：
+
+```sh
+cd ~/Repo/Project/huawei-share-linux
+./bin/huawei-share receive --name "你的电脑名"
+```
+
+默认保存到 `~/Downloads`；用 `--folder` 可以指定其他目录。每次手机发来文件时，电脑端会要求输入 `y` 确认；手机端也会弹出接收确认，两边都要确认。确认后文件写入保存目录。
+
+自动接受（不建议在公共网络使用）：
+
+```sh
+./bin/huawei-share receive --auto
+```
+
+先确认发现是否正常：
+
+```sh
+./bin/huawei-share discover --seconds 30
+```
+
+向手机发送：
+
+```sh
+./bin/huawei-share send ~/Downloads/example.txt
+```
+
+发送前请把手机解锁、打开华为分享页面并允许附近发现；命令会列出发现的设备，按序号选择。
+
+发送默认按普通文件处理，避免手机把图片当图库预览而白屏。`--photo` 是保留的图片模式实验开关：手机会按 `sendType=1` 尝试图库预览，但当前实测会白屏，且 `tag12` 缩略图实验也被手机忽略，不要当作可用功能。
+
+如果自动选错了网卡（例如同时开着 VPN / Clash TUN），显式指定：
+
+```sh
+./bin/huawei-share receive --address 192.168.5.100 --prefix 24
+```
+
+## 常驻服务与桌面集成
+
+原型的核心仍是命令行；GNOME 扩展只是外壳。需要桌面集成时启动常驻服务：
+
+```sh
+./bin/huawei-share daemon --name "你的电脑名"
+```
+
+D-Bus 服务名是 `io.github.octopustank.HuaweiShare`，接口和版本约定见 `docs/interface.md`。GNOME 扩展在单独仓库 `../huawei-share-gnome`，启动时检查 `api_version`；不匹配会禁用功能而不是猜测兼容。
+
+安装 Nautilus 脚本（默认只装脚本，不安装用户服务）：
+
+```sh
+./scripts/install-nautilus.sh --dry-run
+./scripts/install-nautilus.sh
+```
+
+安装脚本会按当前语言选择右键菜单名称：中文环境为“华为分享”，其他环境为“Huawei Share”。加 `--with-service` 会同时安装 `systemd --user` 单元、D-Bus activation 文件和 `~/.local/bin/huawei-share` 命令包装；需要用户自己确认后再执行，不使用 root。
+
+```sh
+./scripts/install-nautilus.sh --with-service
+```
+
+Nautilus 脚本只调用 `huawei-share request-send -- <选中的文件>`，不自己实现协议。GNOME 扩展的“发送文件…”和剪贴板快捷键会调用 `huawei-share pick-file` / `huawei-share clipboard-send`，使用时需要让 `huawei-share` 在 `PATH` 中（例如把 `bin/huawei-share` 链接到 `~/.local/bin/`）。
+
+## 接收信任
+
+默认接收模式是“所有人可请求”：已登记设备自动接受，陌生设备每次在电脑端点确认。
+
+第一次要登记一台手机，用 `--learn` 接收一次，成功接收后程序会自动把手机公钥指纹加入信任列表：
+
+```sh
+./bin/huawei-share receive --learn
+```
+
+日常使用建议改成“仅信任模式”；未登记的设备直接拒绝，不会弹出接收提示，也不会下载文件：
+
+```sh
+./bin/huawei-share receive --trusted-only
+```
+
+信任列表和手动管理：
+
+```sh
+./bin/huawei-share trust list
+./bin/huawei-share trust add huawei-key:<64位十六进制> --name "我的手机"
+./bin/huawei-share trust remove huawei-key:<64位十六进制>
+```
+
+接收时会打印设备指纹（`huawei-key:` 加 64 位十六进制）。这个指纹是手机在加密 offer 中证明持有私钥的 RSA 公钥 SHA-256，不是名字、IP 或华为账号；它只代表“同一把设备密钥再次出现”，不是加密配对或账号认证。手机重置分享身份或换设备后需要重新登记一次。手机端是否把本机列为“分享过的设备”由手机自己的华为分享设置管理，本机的身份由 `identity.pem` 保持，不要在已配对后删除它。
+
+## 文件与状态
+
+- 身份文件：`~/.local/share/huawei-share-linux/identity.pem`，权限 0600。删掉它后手机会把本机当成新设备，需要重新在“所有人可见”下接收一次。
+- 接收临时目录：保存目录下以 `.anDrop-Huawei-` 开头的隐藏目录；异常退出后可能留下，程序下次启动会清理超过 10 分钟的旧目录。
+- 接收文件校验：DFile 层验证 AEAD、文件 ID、sequence 和 DONE/DONE_ACK，落盘前计算 SHA-256；同名文件自动加序号，不覆盖。
+
+## 协议范围
+
+实现的是 anDrop 已经验证的“Apple 兼容路径”，不是 HarmonyOS 7 标准的 `RecvSessionV1`：
+
+- UDP 5684 CoAP `/device_discover` 发现
+- 24 字节 SoftBus 风格头，magic `0xBABEFACE`
+- TLV（7-bit varint）控制字段
+- RSA-2048 OAEP-SHA256 临时密钥交换 + AES-256-GCM
+- command 4/5/10 通道协商、command 7 offer、command 8 文件预览
+- DFile type8 Settings、DFile 数据帧、DONE/DONE_ACK
+
+电脑在广播里把自己报成 `type=12`（PC）加 `osType:2`，手机按 Apple 设备处理。标准 `RecvSessionV1` 在“所有人可见”下要求华为根证书链，第三方无法满足；本原型不实现那条路。
+
+## 已知限制
+
+- 只支持同一局域网；访客网络、AP 隔离、校园网客户端隔离会导致发现或传输失败。
+- 手机需亮屏并打开华为分享页面（或最近分享过），息屏 / 锁屏发现不支持。
+- 只支持普通文件，不支持文件夹；文件夹请先压缩。
+- PC 发送的图片会落到手机的 `HuaweiShare` 目录；HarmonyOS 5+ 图库只同步 `图库` 目录下的图片，所以文件管理可见但图库不一定有。默认按普通文件发送，避免手机打开空的图库；要在图库看，可在手机文件管理里把图片移到 `图片/图库`。
+- 不支持 Wi-Fi Direct、热点切换或“高速传输模式”，走现有 Wi-Fi。
+- 目标系统是 HarmonyOS 7（Pura 70 / MatePad Pro 已由 anDrop 和 nekodrop 验证）；鸿蒙 5 以下（安卓底）是另一套华为分享协议，不支持。
+- 首次传输必须在手机上选“所有人可见”；之后“仅分享过的设备可见”依赖手机记住本机身份，身份文件丢失后要重新来一次。
+- 本原型没有做长时间大文件、并发、异常断网的真机矩阵测试。
+
+## 许可
+
+GPL-3.0-only。协议代码来自 anDrop，详见 `NOTICE.md` 和 `LICENSE`。

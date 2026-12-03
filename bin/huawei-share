@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Run the Linux Huawei Share prototype with the system Python (needs cryptography).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+exec python3 -u -m huawei_share_linux "$@"

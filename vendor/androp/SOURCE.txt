@@ -1,0 +1,15 @@
+anDrop Huawei Share protocol modules
+upstream: https://github.com/TakeruF/androp
+commit:   20f64f144f3dc0d08b85a323589dcf01f0af0ccf
+license:  GPL-3.0-only
+
+Copied unchanged:
+  Sources/huawei_runtime.py
+  Sources/huawei_tcp.py
+  scripts/huawei-auth-probe.py
+  scripts/huawei-transfer-probe.py
+  scripts/huawei-receive-probe.py
+  scripts/huawei-receive-channels.py
+  scripts/huawei-file-batch.py
+
+The only added file under Sources is engine.py, a Linux entry-point shim.

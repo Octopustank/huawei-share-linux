@@ -1,0 +1,41 @@
+# D-Bus interface v1
+
+后端服务和 GNOME 扩展、Nautilus 脚本之间的稳定接口。接口版本是整数，任何不兼容的方法签名或语义变化都必须增加 `API_VERSION`。
+
+## 约定
+
+- Session bus
+- Bus name: `io.github.octopustank.HuaweiShare`
+- Object path: `/io/github/octopustank/HuaweiShare`
+- Interface: `io.github.octopustank.HuaweiShare`
+- 字符串参数统一为 UTF-8 JSON；返回值为 JSON 字符串，扩展必须解析后再使用。
+- 扩展启动先调用 `GetVersion`，`api_version` 不等于自己的期望值时禁用所有会改变状态的操作，只显示错误。
+
+## 方法
+
+| 方法 | 输入 | 输出 | 说明 |
+| --- | --- | --- | --- |
+| `GetVersion` | 无 | JSON: `api_version`, `service_version`, `backend` | 版本握手 |
+| `GetState` | 无 | JSON: `presence`, `remaining_seconds`, `trusted_count`, `peers`, `busy`, `last_transfer` | 当前状态 |
+| `SetPresence` | JSON: `{"mode":"everyone"|"trusted"|"hidden","seconds":600}` | bool | 切换可见状态；`everyone` 可带倒计时 |
+| `ListTrusted` | 无 | JSON 数组: `id`, `name`, `last_seen` | 信任设备 |
+| `RemoveTrusted` | 字符串 `id` | bool | 删除信任设备 |
+| `RequestSend` | JSON 字符串数组（文件路径或 file URI） | JSON: `{"id":"..."}` 或 `{"error": ...}` | 请求扩展弹出目标选择器 |
+| `SendFiles` | JSON: `{"uris":[...],"peer_id":"..."}` | request id 或 `{"error": ...}` | 选定目标后发送 |
+| `RespondApproval` | JSON: `{"id":"...","action":"trust"|"once"|"reject"}` | bool | 回应接收请求 |
+
+## 信号
+
+每个信号参数都是一个 JSON 字符串。
+
+- `StateChanged`：状态变化，负载同 `GetState`。
+- `ApprovalRequested`：有人请求接收；负载包含 `id`, `peer`, `fingerprint`, `short_fingerprint`, `count`, `total`。
+- `SendRequested`：Nautilus/CLI 请求发送；负载包含 `id`, `files`, `names`。
+- `TransferFinished`：发送或接收结束；负载包含 `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。
+
+## 版本策略
+
+- 主仓库 `huawei_share_linux.service.API_VERSION` 是唯一权威。
+- GNOME 扩展 `service.js` 的 `EXPECTED_API_VERSION` 必须与主仓库同步。
+- 扩展在版本不匹配时保留“更多设置”和诊断信息，但模式切换、发送、审批按钮全部禁用。
+- 增加可选方法可以兼容；删除、改参数类型、改语义必须递增主版本。

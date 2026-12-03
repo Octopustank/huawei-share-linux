@@ -1,0 +1,16 @@
+[Unit]
+Description=Huawei Share local network service
+Documentation=file://@PROJECT@/README.md
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@PROJECT@
+ExecStart=@PYTHON@ -m huawei_share_linux daemon --name @NAME@
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=2
+Slice=app.slice
+
+[Install]
+WantedBy=default.target
