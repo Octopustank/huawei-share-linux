@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Long-running Huawei Share service and its IPC-independent state machine."""
 import asyncio
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ class ServiceConfig:
     confirm_trusted: bool = False
     learn: bool = False
     verbose: bool = False
+    send_as_file: bool = True
 
 
 class HuaweiService:
@@ -42,6 +44,8 @@ class HuaweiService:
         self._presence_task = None
         self._event_sink = None
         self._started = False
+        self._folder_error = ''
+        self._folder_task = None
         self._approvals = {}
         self._pending_sends = {}
         self._last_transfer = None
@@ -117,12 +121,15 @@ class HuaweiService:
         self.engine.event_callback = self._on_engine_event
         self._apply_presence()
         self._started = True
+        self._folder_task = asyncio.create_task(self._watch_folder())
 
     async def stop(self):
         if not self._started:
             return
         if self._presence_task is not None:
             self._presence_task.cancel()
+        if self._folder_task is not None:
+            self._folder_task.cancel()
         try:
             self.runtime.cancel()
             self._task.cancel()
@@ -161,8 +168,12 @@ class HuaweiService:
         return {
             'api_version': API_VERSION,
             'service_version': SERVICE_VERSION,
+            'device_name': self.engine.name if self.engine else '',
             'presence': self._presence,
             'remaining_seconds': remaining,
+            'receive_folder': str(self.folder) if getattr(self, 'folder', None) else '',
+            'receive_folder_error': self._folder_error,
+            'send_as_file': bool(self.config.send_as_file),
             'trusted_count': len(self.engine.trust_store.entries()) if self.engine and self.engine.trust_store else 0,
             'peers': peers,
             'busy': bool(self.engine.busy) if self.engine else False,
@@ -183,6 +194,46 @@ class HuaweiService:
             return False
         return self.engine.trust_store.remove(identifier)
 
+    def clear_trusted(self):
+        if self.engine is None or self.engine.trust_store is None:
+            return 0
+        return self.engine.trust_store.clear()
+
+    def set_receive_folder(self, value):
+        target = Path(value).expanduser().resolve()
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            if not target.is_dir() or not os.access(target, os.W_OK):
+                raise OSError('目录不存在或不可写')
+        except OSError as error:
+            self._folder_error = str(error)
+            self._emit('StateChanged', self.get_state())
+            return False
+        self.folder = target
+        if self.engine is not None:
+            self.engine.destination = target
+        self._folder_error = ''
+        self._emit('StateChanged', self.get_state())
+        return True
+
+    async def _watch_folder(self):
+        while True:
+            try:
+                await asyncio.sleep(5)
+                target = Path(self.folder)
+                target.mkdir(parents=True, exist_ok=True)
+                if not target.is_dir() or not os.access(target, os.W_OK):
+                    raise OSError('目录不存在或不可写')
+                if self._folder_error:
+                    self._folder_error = ''
+                    self._emit('StateChanged', self.get_state())
+            except asyncio.CancelledError:
+                raise
+            except OSError as error:
+                if str(error) != self._folder_error:
+                    self._folder_error = str(error)
+                    self._emit('StateChanged', self.get_state())
+
     def request_send(self, uris):
         paths = _paths(uris)
         if not paths:
@@ -197,16 +248,20 @@ class HuaweiService:
         self._emit('SendRequested', payload)
         return request_id
 
-    def begin_send(self, uris, peer_id, request_id=None):
+    def begin_send(self, uris, peer_id, request_id=None, send_as_file=None):
         paths = _paths(uris)
         if not paths:
             raise ValueError('没有可选择发送的文件')
         request_id = request_id or uuid.uuid4().hex
         self._pending_sends.pop(request_id, None)
-        self._loop.call_soon_threadsafe(lambda: self._loop.create_task(self._send(request_id, paths, peer_id)))
+        if send_as_file is None:
+            send_as_file = self.config.send_as_file
+        self._loop.call_soon_threadsafe(
+            lambda: self._loop.create_task(self._send(request_id, paths, peer_id, bool(send_as_file))))
         return request_id
 
-    async def _send(self, request_id, paths, peer_id):
+    async def _send(self, request_id, paths, peer_id, send_as_file=True):
+        os.environ['HUASHARE_SEND_TYPE'] = 'file' if send_as_file else 'photo'
         peer = next((p for p in self.runtime.visible_peers() if p['id'] == peer_id), None)
         if peer is None:
             payload = {'seq': self._next_event(), 'direction': 'send', 'ok': False,

@@ -2,7 +2,7 @@
 
 Linux 上的华为分享（Huawei Share）协议原型。目标是在同一局域网里让华为 / 鸿蒙手机、平板与本机直接收发文件，手机端不需要安装额外应用。
 
-当前是原型，不是成熟产品。协议实现来自 anDrop（GPL-3.0-only），Linux 宿主层和命令行是新写的。来源、固定提交和许可证见 `NOTICE.md`。分层见 `docs/architecture.md`，D-Bus 接口见 `docs/interface.md`。
+当前是原型，不是成熟产品。协议实现来自 anDrop（GPL-3.0-only），Linux 宿主层和命令行是新写的。来源、固定提交和许可证见 `NOTICE.md`。分层见 `docs/architecture.md`，D-Bus 接口见 `docs/interface.md`，性能评估见 `docs/performance.md`。
 
 ## 现在能做什么
 

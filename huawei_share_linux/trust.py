@@ -110,5 +110,11 @@ class TrustStore:
         self._save()
         return True
 
+    def clear(self):
+        count = len(self.devices)
+        self.devices.clear()
+        self._save()
+        return count
+
     def entries(self):
         return sorted(self.devices.items(), key=lambda item: item[1].get('added', 0))

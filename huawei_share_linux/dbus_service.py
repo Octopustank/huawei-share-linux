@@ -66,6 +66,20 @@ class HuaweiDBusService(dbus.service.Object):
         except Exception:
             return False
 
+    @dbus.service.method(INTERFACE, in_signature='', out_signature='i')
+    def ClearTrusted(self):
+        try:
+            return self.service.clear_trusted()
+        except Exception:
+            return 0
+
+    @dbus.service.method(INTERFACE, in_signature='s', out_signature='b')
+    def SetReceiveFolder(self, folder):
+        try:
+            return self.service.set_receive_folder(folder)
+        except Exception:
+            return False
+
     @dbus.service.method(INTERFACE, in_signature='s', out_signature='s')
     def RequestSend(self, uris_json):
         try:
@@ -79,7 +93,7 @@ class HuaweiDBusService(dbus.service.Object):
         try:
             value = json.loads(payload_json)
             return self.service.begin_send(value.get('uris', []), value.get('peer_id', ''),
-                                          value.get('request_id'))
+                                          value.get('request_id'), value.get('send_as_file'))
         except Exception as error:
             return json.dumps({'error': str(error)})
 
