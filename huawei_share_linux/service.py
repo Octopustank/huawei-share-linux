@@ -45,7 +45,6 @@ class HuaweiService:
         self._event_sink = None
         self._started = False
         self._folder_error = ''
-        self._folder_task = None
         self._approvals = {}
         self._pending_sends = {}
         self._last_transfer = None
@@ -120,16 +119,22 @@ class HuaweiService:
         self.engine.approval_handler = self._approve
         self.engine.event_callback = self._on_engine_event
         self._apply_presence()
+        original_receive = self.runtime.receive
+
+        async def receive_with_folder_check(process, children):
+            if not self._ensure_receive_folder():
+                children.close()
+                return
+            return await original_receive(process, children)
+
+        self.runtime.receive = receive_with_folder_check
         self._started = True
-        self._folder_task = asyncio.create_task(self._watch_folder())
 
     async def stop(self):
         if not self._started:
             return
         if self._presence_task is not None:
             self._presence_task.cancel()
-        if self._folder_task is not None:
-            self._folder_task.cancel()
         try:
             self.runtime.cancel()
             self._task.cancel()
@@ -199,9 +204,9 @@ class HuaweiService:
             return 0
         return self.engine.trust_store.clear()
 
-    def set_receive_folder(self, value):
-        target = Path(value).expanduser().resolve()
+    def _ensure_receive_folder(self):
         try:
+            target = Path(self.folder).expanduser().resolve()
             target.mkdir(parents=True, exist_ok=True)
             if not target.is_dir() or not os.access(target, os.W_OK):
                 raise OSError('目录不存在或不可写')
@@ -209,30 +214,20 @@ class HuaweiService:
             self._folder_error = str(error)
             self._emit('StateChanged', self.get_state())
             return False
+        self._folder_error = ''
+        return True
+
+    def set_receive_folder(self, value):
+        if not value:
+            return False
+        target = Path(value).expanduser().resolve()
         self.folder = target
         if self.engine is not None:
             self.engine.destination = target
-        self._folder_error = ''
+        if not self._ensure_receive_folder():
+            return False
         self._emit('StateChanged', self.get_state())
         return True
-
-    async def _watch_folder(self):
-        while True:
-            try:
-                await asyncio.sleep(5)
-                target = Path(self.folder)
-                target.mkdir(parents=True, exist_ok=True)
-                if not target.is_dir() or not os.access(target, os.W_OK):
-                    raise OSError('目录不存在或不可写')
-                if self._folder_error:
-                    self._folder_error = ''
-                    self._emit('StateChanged', self.get_state())
-            except asyncio.CancelledError:
-                raise
-            except OSError as error:
-                if str(error) != self._folder_error:
-                    self._folder_error = str(error)
-                    self._emit('StateChanged', self.get_state())
 
     def request_send(self, uris):
         paths = _paths(uris)
