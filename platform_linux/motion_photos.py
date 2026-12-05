@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Minimal live-photo adapter for the Linux prototype.
+"""Minimal live-photo adapter for the Linux implementation.
 
 anDrop's Huawei runtime awaits both functions. Huawei Share file transfer does
 not need Apple Live Photo conversion, so ordinary files pass through unchanged.

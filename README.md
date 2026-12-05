@@ -1,8 +1,11 @@
 # huawei-share-linux
 
-Linux 上的华为分享（Huawei Share）协议原型。目标是在同一局域网里让华为 / 鸿蒙手机、平板与本机直接收发文件，手机端不需要安装额外应用。
+> [!IMPORTANT]
+> **非官方声明**：本项目是开源社区维护的华为分享（Huawei Share）兼容协议实现方案，不是华为官方产品，也不是华为分享的官方客户端或组件，与华为技术有限公司及其关联公司没有隶属、合作、授权或背书关系。“华为”“华为分享”“Huawei Share”等名称与商标归华为所有，此处仅用于说明本实现兼容的协议与功能，不代表华为官方认可或支持。项目不包含华为官方 SDK、专有二进制或反编译代码；协议实现基于公开资料和开源项目 anDrop（GPL-3.0-only）。
 
-当前是原型，不是成熟产品。协议实现来自 anDrop（GPL-3.0-only），Linux 宿主层和命令行是新写的。来源、固定提交和许可证见 `NOTICE.md`。分层见 `docs/architecture.md`，D-Bus 接口见 `docs/interface.md`，性能评估见 `docs/performance.md`。
+Linux 上的华为分享（Huawei Share）兼容协议实现。目标是在同一局域网里让华为 / 鸿蒙手机、平板与本机直接收发文件，手机端不需要安装额外应用。
+
+协议实现来自 anDrop（GPL-3.0-only），Linux 宿主层、命令行和桌面集成是另写的。来源、固定提交和许可证见 `NOTICE.md`。分层见 `docs/architecture.md`，D-Bus 接口见 `docs/interface.md`，性能评估见 `docs/performance.md`。
 
 ## 现在能做什么
 
@@ -12,7 +15,7 @@ Linux 上的华为分享（Huawei Share）协议原型。目标是在同一局�
 - `daemon`：常驻服务，暴露 D-Bus 接口，供 GNOME 扩展、Nautilus 脚本和剪贴板工具调用。
 - `pick-file` / `clipboard-send`：文件选择器和剪贴板发送辅助程序。
 
-不支持文件夹、文本、链接、通讯录或华为账号配对；只传普通文件。首次接收通常需要把手机上的华为分享设为“所有人可见”，之后可以改成“仅分享过的设备可见”。
+只传普通文件。文件夹请先压缩：华为分享本身支持文件夹，但本实现的发送和接收尚未实现。文本、链接、通讯录和华为账号配对也不支持。首次接收通常需要把手机上的华为分享设为“所有人可见”，之后可以改成“仅分享过的设备可见”。
 
 ## 环境
 
@@ -25,7 +28,7 @@ Linux 上的华为分享（Huawei Share）协议原型。目标是在同一局�
 ## 验证状态
 
 - anDrop 的 `runtime_check()` 在 Linux 上通过（加密、身份派生）。
-- 本机实际监听了 UDP 5684，并在局域网里发现了 `Octopustank` 手机和 `Octopustank的MatePad Pro` 平板。
+- 本机实际监听了 UDP 5684，并在局域网里发现了手机和平板设备。
 - 用合成手机身份跑通了接收端的 opening、能力协商、RSA 交换和 offer 校验。
 - 真实手机接收已验证：一张 6,186,037 字节的照片完整保存到默认下载目录（当时是 `~/Downloads/HuaweiShare`，现在默认改为 `~/Downloads`）。
 - 发送路径已真机跑通：一张 6,186,037 字节的 JPEG 从本机发送到手机，DFile 完成；手机端文件管理可打开，图库显示差异见“已知限制”。
@@ -35,7 +38,7 @@ Linux 上的华为分享（Huawei Share）协议原型。目标是在同一局�
 在项目目录执行：
 
 ```sh
-cd ~/Repo/Project/huawei-share-linux
+cd huawei-share-linux
 ./bin/huawei-share receive --name "你的电脑名"
 ```
 
@@ -71,13 +74,13 @@ cd ~/Repo/Project/huawei-share-linux
 
 ## 常驻服务与桌面集成
 
-原型的核心仍是命令行；GNOME 扩展只是外壳。需要桌面集成时启动常驻服务：
+命令行仍是主要入口，GNOME 扩展只是外壳。需要桌面集成时启动常驻服务：
 
 ```sh
 ./bin/huawei-share daemon --name "你的电脑名"
 ```
 
-D-Bus 服务名是 `io.github.octopustank.HuaweiShare`，接口和版本约定见 `docs/interface.md`。GNOME 扩展在单独仓库 `../huawei-share-gnome`，启动时检查 `api_version`；不匹配会禁用功能而不是猜测兼容。
+D-Bus 服务名是 `io.github.octopustank.HuaweiShare`，接口和版本约定见 `docs/interface.md`。GNOME 扩展在单独仓库 [huawei-share-gnome](https://github.com/Octopustank/huawei-share-gnome)，启动时检查 `api_version`；不匹配会禁用功能而不是猜测兼容。
 
 安装 Nautilus 脚本（默认只装脚本，不安装用户服务）：
 
@@ -137,19 +140,19 @@ Nautilus 脚本只调用 `huawei-share request-send -- <选中的文件>`，不�
 - command 4/5/10 通道协商、command 7 offer、command 8 文件预览
 - DFile type8 Settings、DFile 数据帧、DONE/DONE_ACK
 
-电脑在广播里把自己报成 `type=12`（PC）加 `osType:2`，手机按 Apple 设备处理。标准 `RecvSessionV1` 在“所有人可见”下要求华为根证书链，第三方无法满足；本原型不实现那条路。
+电脑在广播里把自己报成 `type=12`（PC）加 `osType:2`，手机按 Apple 设备处理。标准 `RecvSessionV1` 在“所有人可见”下要求华为根证书链，第三方无法满足；本实现不实现那条路。
 
 ## 已知限制
 
 - 只支持同一局域网；访客网络、AP 隔离、校园网客户端隔离会导致发现或传输失败。
 - 手机需亮屏并打开华为分享页面（或最近分享过），息屏 / 锁屏发现不支持。
-- 只支持普通文件，不支持文件夹；文件夹请先压缩。
+- 只支持普通文件，不支持文件夹（华为分享本身支持文件夹，本实现尚未覆盖）；文件夹请先压缩。
 - PC 发送的图片会落到手机的 `HuaweiShare` 目录；HarmonyOS 5+ 图库只同步 `图库` 目录下的图片，所以文件管理可见但图库不一定有。默认按普通文件发送，避免手机打开空的图库；要在图库看，可在手机文件管理里把图片移到 `图片/图库`。
 - 不支持 Wi-Fi Direct、热点切换或“高速传输模式”，走现有 Wi-Fi。
 - 目标系统是 HarmonyOS 7（Pura 70 / MatePad Pro 已由 anDrop 和 nekodrop 验证）；鸿蒙 5 以下（安卓底）是另一套华为分享协议，不支持。
 - 首次传输必须在手机上选“所有人可见”；之后“仅分享过的设备可见”依赖手机记住本机身份，身份文件丢失后要重新来一次。
-- 本原型没有做长时间大文件、并发、异常断网的真机矩阵测试。
+- 尚未做长时间大文件、并发、异常断网的真机测试。
 
 ## 许可
 
-GPL-3.0-only。协议代码来自 anDrop，详见 `NOTICE.md` 和 `LICENSE`。
+GPL-3.0-only。协议代码来自 anDrop，详见 [NOTICE.md](NOTICE.md) 和 [LICENSE](LICENSE)。

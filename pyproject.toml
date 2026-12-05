@@ -5,7 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "huawei-share-linux"
 version = "0.2.0"
-description = "Huawei Share Apple-compatible file transfer prototype for Linux"
+description = "Huawei Share Apple-compatible file transfer implementation for Linux"
+readme = "README.md"
+license = {text = "GPL-3.0-only"}
 requires-python = ">=3.10"
 dependencies = [
     "cryptography>=42",

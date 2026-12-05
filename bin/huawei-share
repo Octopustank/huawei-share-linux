@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the Linux Huawei Share prototype with the system Python (needs cryptography).
+# Run the Linux Huawei Share implementation with the system Python (needs cryptography).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"

@@ -2,6 +2,8 @@
 
 后端服务和 GNOME 扩展、Nautilus 脚本之间的稳定接口。接口版本是整数，任何不兼容的方法签名或语义变化都必须增加 `API_VERSION`。
 
+客户端实现见 [huawei-share-gnome](https://github.com/Octopustank/huawei-share-gnome) 的 `service.js`。
+
 ## 约定
 
 - Session bus

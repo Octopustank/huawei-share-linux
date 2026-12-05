@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Command line front end for the Linux Huawei Share prototype."""
+"""Command line front end for the Linux Huawei Share implementation."""
 import argparse
 import asyncio
 import sys
@@ -61,7 +61,7 @@ def _dbus_client_command(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog='huawei-share', description='Linux Huawei Share 原型（仅文件）')
+    parser = argparse.ArgumentParser(prog='huawei-share', description='Linux Huawei Share（仅文件）')
     sub = parser.add_subparsers(dest='command')
 
     receive = sub.add_parser('receive', aliases=['serve'], help='接收手机发来的文件')
