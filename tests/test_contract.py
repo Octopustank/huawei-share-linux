@@ -30,6 +30,12 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _paths([str(link)])
 
+    def test_file_paths_reject_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            from huawei_share_linux.service import _paths
+            with self.assertRaisesRegex(ValueError, '不支持发送文件夹'):
+                _paths([folder])
+
 
 if __name__ == '__main__':
     unittest.main()
