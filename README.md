@@ -42,7 +42,7 @@ cd huawei-share-linux
 ./bin/huawei-share receive --name "你的电脑名"
 ```
 
-默认保存到 `~/Downloads`；用 `--folder` 可以指定其他目录。每次手机发来文件时，电脑端会要求输入 `y` 确认；手机端也会弹出接收确认，两边都要确认。确认后文件写入保存目录。
+默认保存到 `~/Downloads`；用 `--folder` 可以指定其他目录。GNOME 扩展里选的目录会写进设置文件，重启后继续生效。每次手机发来文件时，电脑端会要求输入 `y` 确认；手机端也会弹出接收确认，两边都要确认。确认后文件写入保存目录。
 
 自动接受（不建议在公共网络使用）：
 
@@ -126,6 +126,7 @@ Nautilus 脚本只调用 `huawei-share request-send -- <选中的文件>`，不�
 ## 文件与状态
 
 - 身份文件：`~/.local/share/huawei-share-linux/identity.pem`，权限 0600。删掉它后手机会把本机当成新设备，需要重新在“所有人可见”下接收一次。
+- 设置文件：`~/.config/huawei-share-linux/settings.json`，权限 0600。保存接收目录和“是否可被发现”两个开关，重启后继续生效。接收目录不可用时服务仍然启动，接收会被拒绝并在桌面端提示原因。
 - 接收临时目录：保存目录下以 `.anDrop-Huawei-` 开头的隐藏目录；异常退出后可能留下，程序下次启动会清理超过 10 分钟的旧目录。
 - 接收文件校验：DFile 层验证 AEAD、文件 ID、sequence 和 DONE/DONE_ACK，落盘前计算 SHA-256；同名文件自动加序号，不覆盖。
 

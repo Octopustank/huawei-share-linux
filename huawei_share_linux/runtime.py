@@ -293,7 +293,13 @@ def _setup(args):
     os.environ['HUASHARE_PREFIX'] = str(prefix)
 
     folder = Path(args.folder).expanduser().resolve()
-    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # The daemon keeps running with an unusable folder: the folder is
+        # re-checked before every transfer and the failure is reported there.
+        if not getattr(args, 'tolerate_folder_error', False):
+            raise
     identity = Path(args.identity).expanduser().resolve()
     identity.parent.mkdir(parents=True, exist_ok=True)
     trust_store = None

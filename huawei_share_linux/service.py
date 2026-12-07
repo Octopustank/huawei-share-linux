@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Long-running Huawei Share service and its IPC-independent state machine."""
 import asyncio
+import errno
 import os
 import time
 import uuid
@@ -9,21 +10,53 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import runtime as rt
+from .settings import DEFAULT_SETTINGS, Settings
 from .trust import short
 
 API_VERSION = 1
 SERVICE_VERSION = '0.2.0'
 
+DEFAULT_FOLDER = '~/Downloads'
+
+FOLDER_ERRORS = {
+    errno.EACCES: '目录不可写',
+    errno.EROFS: '目录在只读文件系统上',
+    errno.ENOENT: '目录路径不存在',
+    errno.ENOSPC: '磁盘空间不足',
+    errno.ENOTDIR: '路径中有一段不是目录',
+    errno.EEXIST: '路径已存在但不是目录',
+    errno.EBUSY: '目录正忙',
+    errno.ETIMEDOUT: '目录检查超时',
+}
+
+
+def describe_folder_error(error):
+    reason = FOLDER_ERRORS.get(getattr(error, 'errno', None))
+    if reason:
+        return reason
+    return getattr(error, 'strerror', None) or str(error)
+
+
+def resolve_startup(folder, presence, settings):
+    """Startup precedence: an explicit command line wins over saved settings."""
+    resolved_folder = folder or settings.receive_folder or DEFAULT_FOLDER
+    resolved_presence = presence
+    if not resolved_presence:
+        resolved_presence = 'trusted' if settings.visible else 'hidden'
+    return resolved_folder, resolved_presence
+
 
 @dataclass
 class ServiceConfig:
     name: str = ''
-    folder: str = '~/Downloads'
+    folder: str = ''
     identity: str = '~/.local/share/huawei-share-linux/identity.pem'
     trust_file: str = '~/.config/huawei-share-linux/trusted.json'
+    settings_file: str = DEFAULT_SETTINGS
     address: str = ''
     prefix: int | None = None
     default_presence: str = 'trusted'
+    explicit_presence: bool = False
     auto_accept: bool = False
     confirm_trusted: bool = False
     learn: bool = False
@@ -34,6 +67,8 @@ class ServiceConfig:
 class HuaweiService:
     def __init__(self, config: ServiceConfig):
         self.config = config
+        self.settings = Settings(config.settings_file)
+        self.folder = config.folder
         self.engine = None
         self.runtime = None
         self.datagrams = None
@@ -106,13 +141,18 @@ class HuaweiService:
 
     async def start(self):
         self._loop = asyncio.get_running_loop()
+        folder, presence = resolve_startup(self.config.folder,
+                                          self.config.default_presence if self.config.explicit_presence else '',
+                                          self.settings)
+        self._presence = presence
         args = SimpleNamespace(
             command='daemon', address=self.config.address, prefix=self.config.prefix,
             name=self.config.name or None, identity=self.config.identity,
-            verbose=self.config.verbose, folder=self.config.folder,
+            verbose=self.config.verbose, folder=folder,
             trust_file=self.config.trust_file, auto=self.config.auto_accept,
-            trusted_only=self.config.default_presence == 'trusted',
+            trusted_only=presence == 'trusted',
             confirm_trusted=self.config.confirm_trusted, learn=self.config.learn,
+            tolerate_folder_error=True,
         )
         (self.engine, self.runtime, self.datagrams, self._task,
          self.address, self.prefix, self.folder, self.identity) = rt._setup(args)
@@ -122,12 +162,17 @@ class HuaweiService:
         original_receive = self.runtime.receive
 
         async def receive_with_folder_check(process, children):
-            if not self._ensure_receive_folder():
+            # A stalled volume must not block the event loop: discovery and
+            # sending share it with this check.
+            if not await asyncio.to_thread(self._ensure_receive_folder):
                 children.close()
+                self._report_folder_failure()
                 return
             return await original_receive(process, children)
 
         self.runtime.receive = receive_with_folder_check
+        if not await asyncio.to_thread(self._ensure_receive_folder):
+            print(f'[Huawei Share] 警告: 接收目录不可用: {self._folder_error}')
         self._started = True
 
     async def stop(self):
@@ -152,6 +197,7 @@ class HuaweiService:
         self._presence = mode
         self._presence_deadline = time.monotonic() + seconds if seconds else 0.0
         self._apply_presence()
+        self.settings.set_visible(mode != 'hidden')
         if seconds:
             self._presence_task = asyncio.create_task(self._expire_presence(seconds))
         self._emit('StateChanged', self.get_state())
@@ -204,29 +250,47 @@ class HuaweiService:
             return 0
         return self.engine.trust_store.clear()
 
-    def _ensure_receive_folder(self):
-        try:
-            target = Path(self.folder).expanduser().resolve()
-            target.mkdir(parents=True, exist_ok=True)
-            if not target.is_dir() or not os.access(target, os.W_OK):
-                raise OSError('目录不存在或不可写')
-        except OSError as error:
-            self._folder_error = str(error)
-            self._emit('StateChanged', self.get_state())
-            return False
-        self._folder_error = ''
-        return True
+    def _report_folder_failure(self):
+        payload = {'seq': self._next_event(), 'direction': 'receive', 'ok': False,
+                   'state': 'failed', 'detail': '接收目录不可用：' + self._folder_error,
+                   'peer': ''}
+        self._last_transfer = payload
+        self._emit('TransferFinished', payload)
 
-    def set_receive_folder(self, value):
+    def _ensure_receive_folder(self):
+        return self._create_folder(Path(self.folder).expanduser().resolve())
+
+    async def set_receive_folder(self, value):
         if not value:
             return False
         target = Path(value).expanduser().resolve()
+        previous = self.folder
         self.folder = target
         if self.engine is not None:
             self.engine.destination = target
-        if not self._ensure_receive_folder():
+        # A slow or stalled volume must not block the caller's event loop.
+        created = await asyncio.to_thread(self._create_folder, target)
+        if not created:
+            self.folder = previous
+            if self.engine is not None:
+                self.engine.destination = previous
             return False
+        self.settings.set_receive_folder(str(target))
         self._emit('StateChanged', self.get_state())
+        return True
+
+    def _create_folder(self, target):
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            if not target.is_dir():
+                raise OSError(errno.ENOTDIR, '路径已存在但不是目录')
+        except OSError as error:
+            self._folder_error = describe_folder_error(error)
+            self._emit('StateChanged', self.get_state())
+            return False
+        if self._folder_error:
+            self._folder_error = ''
+            self._emit('StateChanged', self.get_state())
         return True
 
     def request_send(self, uris):

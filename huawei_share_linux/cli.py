@@ -21,11 +21,11 @@ huawei_runtime.place_exclusive = place_exclusive
 
 from . import runtime
 from .trust import TrustStore, normalize_identifier, short
-from .service import ServiceConfig
+from .service import DEFAULT_FOLDER, ServiceConfig
+from .settings import DEFAULT_SETTINGS
 
 
 DEFAULT_IDENTITY = '~/.local/share/huawei-share-linux/identity.pem'
-DEFAULT_FOLDER = '~/Downloads'
 DEFAULT_TRUST = '~/.config/huawei-share-linux/trusted.json'
 
 
@@ -89,10 +89,11 @@ def main():
 
     daemon = sub.add_parser('daemon', help='运行常驻服务（供 GNOME 扩展和脚本调用）')
     add_common(daemon)
-    daemon.add_argument('--folder', default=DEFAULT_FOLDER, help='默认保存目录')
+    daemon.add_argument('--folder', default=None, help='默认保存目录；不指定则用已保存的设置')
     daemon.add_argument('--trust-file', default=DEFAULT_TRUST, help='信任设备列表文件')
-    daemon.add_argument('--default-presence', choices=('trusted', 'everyone', 'hidden'), default='trusted',
-                        help='启动时的可见状态')
+    daemon.add_argument('--settings-file', default=DEFAULT_SETTINGS, help='设置文件路径')
+    daemon.add_argument('--default-presence', choices=('trusted', 'everyone', 'hidden'), default=None,
+                        help='启动时的可见状态；不指定则用已保存的设置')
     daemon.add_argument('--confirm-trusted', action='store_true', help='已信任设备也每次确认')
     daemon.add_argument('--learn', action='store_true', help='成功接收后自动登记新设备')
 
@@ -120,9 +121,11 @@ def main():
         return 1
     if args.command == 'daemon':
         from .dbus_service import run_daemon
-        config = ServiceConfig(name=args.name or '', folder=args.folder, identity=args.identity,
-                               trust_file=args.trust_file, address=args.address or '',
-                               prefix=args.prefix, default_presence=args.default_presence,
+        config = ServiceConfig(name=args.name or '', folder=args.folder or '', identity=args.identity,
+                               trust_file=args.trust_file, settings_file=args.settings_file,
+                               address=args.address or '', prefix=args.prefix,
+                               default_presence=args.default_presence or 'trusted',
+                               explicit_presence=args.default_presence is not None,
                                confirm_trusted=args.confirm_trusted, learn=args.learn,
                                verbose=args.verbose)
         try:

@@ -18,12 +18,12 @@
 | 方法 | 输入 | 输出 | 说明 |
 | --- | --- | --- | --- |
 | `GetVersion` | 无 | JSON: `api_version`, `service_version`, `backend` | 版本握手 |
-| `GetState` | 无 | JSON: `device_name`, `presence`, `remaining_seconds`, `receive_folder`, `receive_folder_error`, `send_as_file`, `trusted_count`, `peers`, `busy`, `pending_approvals`, `pending_sends`, `last_transfer` | 当前状态；扩展轮询作为信号丢失时的兜底 |
+| `GetState` | 无 | JSON: `device_name`, `presence`, `remaining_seconds`, `receive_folder`, `receive_folder_error`, `send_as_file`, `trusted_count`, `peers`, `busy`, `pending_approvals`, `pending_sends`, `last_transfer` | 当前状态；扩展轮询作为信号丢失时的兜底。`receive_folder_error` 非空表示接收目录不可用，此时接收会被拒绝 |
 | `SetPresence` | JSON: `{"mode":"everyone"|"trusted"|"hidden","seconds":600}` | bool | 切换可见状态；`everyone` 可带倒计时 |
 | `ListTrusted` | 无 | JSON 数组: `id`, `name`, `last_seen` | 信任设备 |
 | `RemoveTrusted` | 字符串 `id` | bool | 删除信任设备 |
 | `ClearTrusted` | 无 | int | 清空信任设备，返回清除数量 |
-| `SetReceiveFolder` | 字符串路径 | bool | 设置并创建接收目录；失败时可通过 `GetState.receive_folder_error` 读取原因 |
+| `SetReceiveFolder` | 字符串路径 | bool | 设置并创建接收目录，写入设置文件使其重启后继续生效；失败时目录保持原值，原因可通过 `GetState.receive_folder_error` 读取 |
 | `RequestSend` | JSON 字符串数组（文件路径或 file URI） | JSON: `{"id":"..."}` 或 `{"error": ...}` | 请求扩展弹出目标选择器 |
 | `SendFiles` | JSON: `{"uris":[...],"peer_id":"...","request_id":"...","send_as_file":true}` | request id 或 `{"error": ...}` | 选定目标后发送；`send_as_file` 控制图片按文件发送 |
 | `RespondApproval` | JSON: `{"id":"...","action":"trust"|"once"|"reject"}` | bool | 回应接收请求 |

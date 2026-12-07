@@ -76,7 +76,9 @@ class HuaweiDBusService(dbus.service.Object):
     @dbus.service.method(INTERFACE, in_signature='s', out_signature='b')
     def SetReceiveFolder(self, folder):
         try:
-            return self.service.set_receive_folder(folder)
+            future = asyncio.run_coroutine_threadsafe(
+                self.service.set_receive_folder(folder), self.service._loop)
+            return future.result(timeout=30)
         except Exception:
             return False
 
