@@ -35,8 +35,8 @@
 - `StateChanged`：状态变化，负载同 `GetState`。
 - `ApprovalRequested`：有人请求接收；负载包含 `id`, `peer`, `fingerprint`, `short_fingerprint`, `count`, `total`。
 - `SendRequested`：Nautilus/CLI 请求发送；负载包含 `id`, `files`, `names`。
-- `TransferFinished`：发送或接收结束；负载包含 `seq`, `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。
-- `last_transfer` 同样带 `seq`，扩展用它做轮询去重。
+- `TransferFinished`：发送或接收结束；负载包含 `seq`, `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。接收成功（`direction` 为 `receive` 且 `ok` 为 `true`）时还带 `files`：数组，每项为 `{"path": "/绝对路径", "bytes": 大小, "sha256": "..."}`，`path` 已发布到接收目录，可用于打开文件或定位所在文件夹；其他情况下 `files` 可能缺失或为空。
+- `last_transfer` 同样带 `seq`（接收成功时也带 `files`），扩展用它做轮询去重。
 
 ## 版本策略
 

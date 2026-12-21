@@ -36,6 +36,18 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '不支持发送文件夹'):
                 _paths([folder])
 
+    def test_receive_transfer_reports_saved_files(self):
+        from huawei_share_linux.service import HuaweiService
+        service = HuaweiService(ServiceConfig())
+        events = []
+        service.set_event_sink(lambda name, payload: events.append((name, payload)))
+        files = [{'path': '/tmp/photo.jpg', 'bytes': 3, 'sha256': 'ab'}]
+        service._on_engine_event({'direction': 'receive', 'peer': 'Phone'}, 'received',
+                                 {'count': 1, 'total': 3, 'files': files})
+        self.assertEqual(events[0][0], 'TransferFinished')
+        self.assertEqual(events[0][1]['files'], files)
+        self.assertEqual(service.get_state()['last_transfer']['files'], files)
+
 
 if __name__ == '__main__':
     unittest.main()
