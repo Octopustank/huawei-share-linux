@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from . import runtime as rt
 from .settings import DEFAULT_SETTINGS, Settings
 from .trust import short
+from platform_linux import send_modes
 
 API_VERSION = 1
 SERVICE_VERSION = '0.2.0'
@@ -61,7 +62,7 @@ class ServiceConfig:
     confirm_trusted: bool = False
     learn: bool = False
     verbose: bool = False
-    send_as_file: bool = True
+    send_as_file: bool = False
 
 
 class HuaweiService:
@@ -319,8 +320,8 @@ class HuaweiService:
             lambda: self._loop.create_task(self._send(request_id, paths, peer_id, bool(send_as_file))))
         return request_id
 
-    async def _send(self, request_id, paths, peer_id, send_as_file=True):
-        os.environ['HUASHARE_SEND_TYPE'] = 'file' if send_as_file else 'photo'
+    async def _send(self, request_id, paths, peer_id, send_as_file=False):
+        os.environ['HUASHARE_SEND_TYPE'] = 'file' if send_as_file else 'auto'
         peer = next((p for p in self.runtime.visible_peers() if p['id'] == peer_id), None)
         if peer is None:
             payload = {'seq': self._next_event(), 'direction': 'send', 'ok': False,
@@ -329,7 +330,8 @@ class HuaweiService:
             self._emit('TransferFinished', payload)
             return
         try:
-            await self.runtime.send(peer_id, paths, peer.get('name') or 'Huawei', request_id)
+            await send_modes.send_files(self.runtime, peer_id, paths,
+                                        peer.get('name') or 'Huawei', request_id)
         except Exception as error:
             payload = {'seq': self._next_event(), 'direction': 'send', 'ok': False,
                        'state': 'failed', 'detail': str(error), 'peer': peer.get('name', '')}

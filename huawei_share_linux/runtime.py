@@ -20,7 +20,7 @@ import platform_linux.engine as _engine_module
 sys.modules['engine'] = _engine_module
 
 import huawei_runtime
-from platform_linux import network_routes
+from platform_linux import network_routes, send_modes
 from .trust import TrustStore, normalize_identifier, short
 
 
@@ -274,7 +274,7 @@ def _emit_factory(holder, verbose):
 
 def _setup(args):
     if getattr(args, 'command', None) == 'send':
-        os.environ['HUASHARE_SEND_TYPE'] = 'photo' if getattr(args, 'photo', False) else 'file'
+        os.environ['HUASHARE_SEND_TYPE'] = 'file' if getattr(args, 'as_file', False) else 'auto'
     else:
         os.environ.pop('HUASHARE_SEND_TYPE', None)
     detected = network_routes.detect_address()
@@ -407,7 +407,8 @@ async def send(args):
             except (ValueError, IndexError):
                 raise SystemExit('无效的设备序号')
         print(f"[Huawei Share] 向 {peer.get('name') or 'Huawei'} 发送 {len(files)} 个文件")
-        await runtime.send(peer['id'], files, peer.get('name') or 'Huawei', uuid.uuid4().hex)
+        await send_modes.send_files(runtime, peer['id'], files,
+                                    peer.get('name') or 'Huawei', uuid.uuid4().hex)
     finally:
         runtime.cancel()
         task.cancel()

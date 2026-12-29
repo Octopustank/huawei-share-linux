@@ -25,7 +25,7 @@
 | `ClearTrusted` | 无 | int | 清空信任设备，返回清除数量 |
 | `SetReceiveFolder` | 字符串路径 | bool | 设置并创建接收目录，写入设置文件使其重启后继续生效；失败时目录保持原值，原因可通过 `GetState.receive_folder_error` 读取 |
 | `RequestSend` | JSON 字符串数组（文件路径或 file URI） | JSON: `{"id":"..."}` 或 `{"error": ...}` | 请求扩展弹出目标选择器 |
-| `SendFiles` | JSON: `{"uris":[...],"peer_id":"...","request_id":"...","send_as_file":true}` | request id 或 `{"error": ...}` | 选定目标后发送；`send_as_file` 控制图片按文件发送 |
+| `SendFiles` | JSON: `{"uris":[...],"peer_id":"...","request_id":"...","send_as_file":false}` | request id 或 `{"error": ...}` | 选定目标后发送；`send_as_file` 省略时用服务默认值 `false`：纯图片/视频批次按图库发送并带文件修改时间，其余按文件发送；`true` 强制按文件发送 |
 | `RespondApproval` | JSON: `{"id":"...","action":"trust"|"once"|"reject"}` | bool | 回应接收请求 |
 
 ## 信号

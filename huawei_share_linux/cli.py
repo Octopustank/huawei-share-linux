@@ -83,8 +83,7 @@ def main():
     send.add_argument('--folder', default=DEFAULT_FOLDER, help='占位目录，不会写入')
     send.add_argument('--wait', type=int, default=30, help='等待设备出现的秒数')
     send.add_argument('--peer', type=int, help='直接选择设备序号（从 1 开始）')
-    send.add_argument('--photo', action='store_true', help='实验：按图片发送，手机会尝试图库预览（当前可能白屏，默认按文件发送）')
-    send.add_argument('--as-file', action='store_true', help='兼容旧用法；现在默认就是按文件发送')
+    send.add_argument('--as-file', action='store_true', help='强制按文件发送；默认纯图片或视频批次按图库发送（带文件修改时间）')
     send.add_argument('files', nargs='+', help='要发送的普通文件')
 
     daemon = sub.add_parser('daemon', help='运行常驻服务（供 GNOME 扩展和脚本调用）')
