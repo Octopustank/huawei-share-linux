@@ -20,8 +20,10 @@ import platform_linux.engine as _engine_module
 sys.modules['engine'] = _engine_module
 
 import huawei_runtime
-from platform_linux import network_routes, send_modes
+from platform_linux import batch_receiver, network_routes, send_modes
 from .trust import TrustStore, normalize_identifier, short
+
+batch_receiver.install_on_runtime(huawei_runtime)
 
 
 class Datagrams:
