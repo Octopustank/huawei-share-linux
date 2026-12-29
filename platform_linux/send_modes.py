@@ -12,6 +12,8 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from platform_linux import batch_sender
+
 GALLERY_EXTENSIONS = frozenset({
     'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif', 'dng',
     'tif', 'tiff', 'avif',
@@ -111,6 +113,14 @@ def install_probe_hooks(module, send_type_mode=None):
         return module.auth.tlv(8, module.auth.tlv(11, names) + module.auth.tlv(13, metadata))
 
     module.file_preview = file_preview
+    original_batch_send = module.batch_files.send
+
+    def batch_send(t, process, key, batch, result, save):
+        if batch.count > batch_sender.MAX_FILES_PER_TRANSACTION:
+            return batch_sender.send_batch(t, process, key, batch, result, save)
+        return original_batch_send(t, process, key, batch, result, save)
+
+    module.batch_files.send = batch_send
 
 
 @contextlib.contextmanager

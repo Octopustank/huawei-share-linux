@@ -277,6 +277,10 @@ def _setup(args):
         os.environ['HUASHARE_SEND_TYPE'] = 'file' if getattr(args, 'as_file', False) else 'auto'
     else:
         os.environ.pop('HUASHARE_SEND_TYPE', None)
+    if getattr(args, 'verbose', False):
+        os.environ['HUASHARE_DEBUG'] = '1'
+    else:
+        os.environ.pop('HUASHARE_DEBUG', None)
     detected = network_routes.detect_address()
     if args.address:
         address = args.address
