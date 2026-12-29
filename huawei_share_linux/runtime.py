@@ -20,10 +20,13 @@ import platform_linux.engine as _engine_module
 sys.modules['engine'] = _engine_module
 
 import huawei_runtime
-from platform_linux import batch_receiver, network_routes, send_modes
+from platform_linux import (batch_receiver, folder_receive, folder_send,
+                            network_routes, send_modes)
 from .trust import TrustStore, normalize_identifier, short
 
 batch_receiver.install_on_runtime(huawei_runtime)
+folder_send.install_on_runtime(huawei_runtime)
+folder_receive.install_on_runtime(huawei_runtime)
 
 
 class Datagrams:
@@ -379,10 +382,15 @@ async def discover(args):
 
 async def send(args):
     engine, runtime, datagrams, task, address, prefix, folder, identity = _setup(args)
-    files = [Path(item).expanduser().resolve() for item in args.files]
-    for path in files:
-        if not path.is_file() or path.is_symlink():
-            raise SystemExit(f'不是普通文件: {path}')
+    files = []
+    for item in args.files:
+        raw = Path(item).expanduser()
+        if raw.is_symlink():
+            raise SystemExit(f'不能发送符号链接: {raw}')
+        path = raw.resolve()
+        if not (path.is_file() or path.is_dir()):
+            raise SystemExit(f'不是普通文件或文件夹: {path}')
+        files.append(path)
     print(f'[Huawei Share] 本机地址: {address}/{prefix}，等待手机出现在列表中（最多 {args.wait} 秒）')
     deadline = time.monotonic() + args.wait
     peers = []
@@ -412,7 +420,7 @@ async def send(args):
                 peer = peers[index]
             except (ValueError, IndexError):
                 raise SystemExit('无效的设备序号')
-        print(f"[Huawei Share] 向 {peer.get('name') or 'Huawei'} 发送 {len(files)} 个文件")
+        print(f"[Huawei Share] 向 {peer.get('name') or 'Huawei'} 发送 {len(files)} 个项目")
         await send_modes.send_files(runtime, peer['id'], files,
                                     peer.get('name') or 'Huawei', uuid.uuid4().hex)
     finally:

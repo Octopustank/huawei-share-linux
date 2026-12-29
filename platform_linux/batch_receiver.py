@@ -18,6 +18,9 @@ import tempfile
 import time
 from collections import OrderedDict
 from pathlib import Path
+from types import SimpleNamespace
+
+from platform_linux import folder_paths
 
 OPEN_FILE_WINDOW = 40
 OPEN_FILE_STEP = 20
@@ -100,6 +103,7 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
     destination_created = False
     records = []
     all_names = set()
+    all_dirs = set()
     total_files_seen = 0
     total_size_seen = 0
     session_bytes = 0
@@ -132,8 +136,13 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
             if not destination_created:
                 destination.mkdir(mode=0o700)
                 destination_created = True
-            source.rename(destination / entry.name.decode('utf-8'))
-            if disk_digest(destination / entry.name.decode('utf-8')) != digest:
+            parent = destination
+            for segment in entry.parts[:-1]:
+                parent = parent / segment
+                parent.mkdir(mode=0o700, exist_ok=True)
+            target = parent / entry.parts[-1]
+            source.rename(target)
+            if disk_digest(target) != digest:
                 raise ValueError('batch saved readback mismatch')
             record = {'file_id': entry.global_id, 'bytes': entry.size, 'sha256': digest}
             if publish_files is not None:
@@ -217,13 +226,18 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
                 offset += length
                 if file_id in metadata or not 1 <= file_id <= txn_count:
                     raise ValueError('batch file ID mismatch')
-                entry = batch_files.IncomingFile(name, size)
-                normalized = batch_files.safe_name(entry.name)
-                if normalized in all_names:
+                parts = folder_paths.split_wire_path(name)
+                if not 0 <= size <= batch_files.MAX_RECEIVE_FILE:
+                    raise ValueError('incoming file exceeds DFile sequence range')
+                entry = SimpleNamespace(name=name, size=size, sha256=None, parts=parts)
+                path_key = folder_paths.wire_key(parts)
+                parents = set(folder_paths.parent_keys(parts))
+                if path_key in all_names or path_key in all_dirs or parents & all_names:
                     raise ValueError('duplicate batch filename')
                 if total_files_seen >= batch.count:
                     raise ValueError('batch metadata count exceeds offer')
-                all_names.add(normalized)
+                all_names.add(path_key)
+                all_dirs.update(parents)
                 total_files_seen += 1
                 total_size_seen += size
                 if total_size_seen > batch.size:

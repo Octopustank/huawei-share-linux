@@ -395,9 +395,7 @@ def _paths(uris):
         if raw.is_symlink():
             raise ValueError(f'不是普通文件: {raw}')
         path = raw.resolve()
-        if path.is_dir():
-            raise ValueError(f'当前版本不支持发送文件夹，请先压缩: {path}')
-        if not path.is_file():
-            raise ValueError(f'不是普通文件: {path}')
+        if not (path.is_file() or path.is_dir()):
+            raise ValueError(f'不是普通文件或文件夹: {path}')
         result.append(path)
     return result

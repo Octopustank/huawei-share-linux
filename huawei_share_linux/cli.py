@@ -61,7 +61,7 @@ def _dbus_client_command(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog='huawei-share', description='Linux Huawei Share（仅文件）')
+    parser = argparse.ArgumentParser(prog='huawei-share', description='Linux Huawei Share（文件与文件夹）')
     sub = parser.add_subparsers(dest='command')
 
     receive = sub.add_parser('receive', aliases=['serve'], help='接收手机发来的文件')
@@ -84,7 +84,7 @@ def main():
     send.add_argument('--wait', type=int, default=30, help='等待设备出现的秒数')
     send.add_argument('--peer', type=int, help='直接选择设备序号（从 1 开始）')
     send.add_argument('--as-file', action='store_true', help='强制按文件发送；默认纯图片或视频批次按图库发送（带文件修改时间）')
-    send.add_argument('files', nargs='+', help='要发送的普通文件')
+    send.add_argument('files', nargs='+', help='要发送的普通文件或文件夹')
 
     daemon = sub.add_parser('daemon', help='运行常驻服务（供 GNOME 扩展和脚本调用）')
     add_common(daemon)
@@ -97,7 +97,7 @@ def main():
     daemon.add_argument('--learn', action='store_true', help='成功接收后自动登记新设备')
 
     request_send = sub.add_parser('request-send', help='请求 GNOME 扩展弹出目标选择器（Nautilus 脚本用）')
-    request_send.add_argument('files', nargs='+', help='要发送的普通文件')
+    request_send.add_argument('files', nargs='+', help='要发送的普通文件或文件夹')
 
     status = sub.add_parser('status', help='读取常驻服务状态（JSON）')
 

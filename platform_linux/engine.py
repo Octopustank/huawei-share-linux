@@ -30,7 +30,7 @@ def transfer_error_detail(error, receiving=True):
 def main():
     sys.modules.setdefault('engine', sys.modules[__name__])
     if sys.argv[1:2] == ['--huawei-send']:
-        from platform_linux import compat, send_modes
+        from platform_linux import compat, folder_send, send_modes
         compat.install()
         import huawei_runtime
         huawei_runtime.place_exclusive = _place_exclusive
@@ -39,6 +39,7 @@ def main():
         def protocol(name):
             module = original_protocol(name)
             if name == 'huawei-transfer-probe':
+                folder_send.install_probe_hooks(module)
                 send_modes.install_probe_hooks(
                     module, os.environ.get('HUASHARE_SEND_TYPE', 'auto'))
             return module

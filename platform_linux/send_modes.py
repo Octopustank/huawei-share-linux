@@ -12,7 +12,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from platform_linux import batch_sender
+from platform_linux import batch_sender, folder_paths, folder_send
 
 GALLERY_EXTENSIONS = frozenset({
     'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif', 'dng',
@@ -71,45 +71,74 @@ def load_preview_mtimes(environ=None):
             if isinstance(name, str) and type(value) is int and value >= 0}
 
 
-def _rewrite_offer_send_type(module, payload, send_type):
+def _rewrite_offer_fields(module, payload, overrides):
     outer = module.tlvs(payload)
     if len(outer) != 1 or outer[0][0] != 7:
         raise ValueError('offer payload is not a single tag 7 field')
     rebuilt = []
-    replaced = False
+    replaced = set()
     for tag, value in module.tlvs(outer[0][1]):
-        if tag == 1:
-            if replaced:
-                raise ValueError('duplicate offer send type field')
-            value = send_type.encode('ascii')
-            replaced = True
+        if tag in overrides:
+            if tag in replaced:
+                raise ValueError('duplicate offer field')
+            value = str(overrides[tag]).encode('ascii')
+            replaced.add(tag)
         rebuilt.append(module.auth.tlv(tag, value))
-    if not replaced:
-        raise ValueError('offer has no send type field')
+    for tag, value in overrides.items():
+        if tag not in replaced:
+            if tag == 1:
+                raise ValueError('offer has no send type field')
+            rebuilt.append(module.auth.tlv(tag, str(value).encode('ascii')))
     return module.auth.tlv(7, b''.join(rebuilt))
+
+
+def load_folder_count(environ=None):
+    raw = (os.environ if environ is None else environ).get(folder_send.FOLDER_COUNT_ENV, '')
+    if raw.isascii() and raw.isdigit() and len(raw) <= 5:
+        return int(raw)
+    return 0
 
 
 def install_probe_hooks(module, send_type_mode=None):
     """Patch one freshly loaded huawei-transfer-probe module in-process."""
-    if send_type_mode == 'file':
-        module.offer_category = lambda filenames: 'file'
-    else:
-        original_offer = module.offer
+    def extension_summary(filenames):
+        names = tuple(filenames)
+        if not 1 <= len(names) <= module.batch_files.MAX_FILES:
+            raise ValueError('invalid offer file count')
+        counts = {}
+        for name in names:
+            parts = folder_paths.split_wire_path(name, max_bytes=folder_paths.MAX_WIRE_NAME_BYTES)
+            extension = Path(parts[-1]).suffix.lower()
+            counts[extension] = counts.get(extension, 0) + 1
+        return json.dumps(counts, separators=(',', ':'), sort_keys=True)
 
-        def offer(*args, **kwargs):
-            names = kwargs.get('filenames')
-            if names is None:
-                names = [args[0] if args else kwargs.get('filename')]
-            payload = original_offer(*args, **kwargs)
-            send_type = '0' if is_gallery_batch(names) else '3'
-            return _rewrite_offer_send_type(module, payload, send_type)
+    module.extension_summary = extension_summary
+    original_offer = module.offer
 
-        module.offer = offer
+    def offer(*args, **kwargs):
+        names = kwargs.get('filenames')
+        if names is None:
+            names = [args[0] if args else kwargs.get('filename')]
+        payload = original_offer(*args, **kwargs)
+        folder_count = load_folder_count()
+        if folder_count > 0:
+            send_type = '4'
+        elif send_type_mode == 'file':
+            send_type = '3'
+        elif is_gallery_batch(names):
+            send_type = '0'
+        else:
+            send_type = '3'
+        return _rewrite_offer_fields(module, payload, {1: send_type, 5: str(folder_count)})
+
+    module.offer = offer
 
     def file_preview(filenames):
-        module.extension_summary(filenames)
-        metadata = build_preview_metadata(filenames, load_preview_mtimes())
-        names = '|'.join(filenames).encode('utf-8')
+        extension_summary(filenames)
+        preview_names = [folder_paths.split_wire_path(
+            name, max_bytes=folder_paths.MAX_WIRE_NAME_BYTES)[-1] for name in filenames]
+        metadata = build_preview_metadata(preview_names, load_preview_mtimes())
+        names = '|'.join(preview_names).encode('utf-8')
         return module.auth.tlv(8, module.auth.tlv(11, names) + module.auth.tlv(13, metadata))
 
     module.file_preview = file_preview
@@ -125,22 +154,20 @@ def install_probe_hooks(module, send_type_mode=None):
 
 @contextlib.contextmanager
 def preview_mtime_env(paths):
-    mapping = {}
-    for path in paths:
-        item = Path(path)
-        try:
-            mapping[item.name] = item.stat().st_mtime_ns // 1_000_000
-        except OSError:
-            continue
-    previous = os.environ.get('HUASHARE_PREVIEW_MTIMES')
+    mapping = folder_send.preview_mtimes(paths)
+    keys = ('HUASHARE_PREVIEW_MTIMES', folder_send.FOLDER_COUNT_ENV, folder_send.SNAPSHOT_ROOT_ENV)
+    previous = {key: os.environ.get(key) for key in keys}
     os.environ['HUASHARE_PREVIEW_MTIMES'] = json.dumps(mapping, separators=(',', ':'))
+    os.environ.pop(folder_send.FOLDER_COUNT_ENV, None)
+    os.environ.pop(folder_send.SNAPSHOT_ROOT_ENV, None)
     try:
         yield
     finally:
-        if previous is None:
-            os.environ.pop('HUASHARE_PREVIEW_MTIMES', None)
-        else:
-            os.environ['HUASHARE_PREVIEW_MTIMES'] = previous
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 async def send_files(runtime, peer_id, paths, label, request_id):
