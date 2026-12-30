@@ -24,8 +24,8 @@
 | `RemoveTrusted` | 字符串 `id` | bool | 删除信任设备 |
 | `ClearTrusted` | 无 | int | 清空信任设备，返回清除数量 |
 | `SetReceiveFolder` | 字符串路径 | bool | 设置并创建接收目录，写入设置文件使其重启后继续生效；失败时目录保持原值，原因可通过 `GetState.receive_folder_error` 读取 |
-| `RequestSend` | JSON 字符串数组（文件路径或 file URI） | JSON: `{"id":"..."}` 或 `{"error": ...}` | 请求扩展弹出目标选择器 |
-| `SendFiles` | JSON: `{"uris":[...],"peer_id":"...","request_id":"...","send_as_file":false}` | request id 或 `{"error": ...}` | 选定目标后发送；`send_as_file` 省略时用服务默认值 `false`：纯图片/视频批次按图库发送并带文件修改时间，其余按文件发送；`true` 强制按文件发送 |
+| `RequestSend` | JSON 字符串数组（文件或文件夹路径，或 file URI） | JSON: `{"id":"..."}` 或 `{"error": ...}` | 请求扩展弹出目标选择器 |
+| `SendFiles` | JSON: `{"uris":[...],"peer_id":"...","request_id":"...","send_as_file":false}` | request id 或 `{"error": ...}` | 选定目标后发送；`send_as_file` 省略时用服务默认值 `false`：纯图片/视频批次按图库发送并带文件修改时间，其余按文件发送；`true` 强制按文件发送。文件夹始终按相对路径整体发送 |
 | `RespondApproval` | JSON: `{"id":"...","action":"trust"|"once"|"reject"}` | bool | 回应接收请求 |
 
 ## 信号
@@ -35,7 +35,7 @@
 - `StateChanged`：状态变化，负载同 `GetState`。
 - `ApprovalRequested`：有人请求接收；负载包含 `id`, `peer`, `fingerprint`, `short_fingerprint`, `count`, `total`。
 - `SendRequested`：Nautilus/CLI 请求发送；负载包含 `id`, `files`, `names`。
-- `TransferFinished`：发送或接收结束；负载包含 `seq`, `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。接收成功（`direction` 为 `receive` 且 `ok` 为 `true`）时还带 `files`：数组，每项为 `{"path": "/绝对路径", "bytes": 大小, "sha256": "..."}`，`path` 已发布到接收目录，可用于打开文件或定位所在文件夹；其他情况下 `files` 可能缺失或为空。
+- `TransferFinished`：发送或接收结束；负载包含 `seq`, `direction`, `ok`, `count`, `total`, `peer`, `state`, `detail`。接收成功（`direction` 为 `receive` 且 `ok` 为 `true`）时还带 `files`：数组，每项为 `{"path": "/绝对路径", "bytes": 大小, "sha256": "..."}`，`path` 已发布到接收目录，可用于打开文件或定位所在文件夹；通过文件夹接收的文件还带 `folder` 字段，表示该文件所属的顶层接收文件夹（重名时已含 ` (1)` 后缀）；其他情况下 `files` 可能缺失或为空。
 - `last_transfer` 同样带 `seq`（接收成功时也带 `files`），扩展用它做轮询去重。
 
 ## 版本策略

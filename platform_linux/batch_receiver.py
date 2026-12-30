@@ -117,6 +117,7 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
     complete = set()
     published = set()
     done_sent = False
+    defer_publish = False
 
     def publish_completed():
         nonlocal destination_created
@@ -145,7 +146,7 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
             if disk_digest(target) != digest:
                 raise ValueError('batch saved readback mismatch')
             record = {'file_id': entry.global_id, 'bytes': entry.size, 'sha256': digest}
-            if publish_files is not None:
+            if publish_files is not None and not defer_publish:
                 saved = publish_files(destination, [record])
                 result.setdefault('saved_files', []).extend(saved)
             records.append(record)
@@ -227,6 +228,8 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
                 if file_id in metadata or not 1 <= file_id <= txn_count:
                     raise ValueError('batch file ID mismatch')
                 parts = folder_paths.split_wire_path(name)
+                if len(parts) > 1:
+                    defer_publish = True
                 if not 0 <= size <= batch_files.MAX_RECEIVE_FILE:
                     raise ValueError('incoming file exceeds DFile sequence range')
                 entry = SimpleNamespace(name=name, size=size, sha256=None, parts=parts)
@@ -295,6 +298,9 @@ def _receive(t, framing, process, key, batch, destination, result, save, staging
                 if not (len(metadata) == txn_count and len(published) == txn_count):
                     raise ValueError('premature batch DONE ACK')
                 if total_files_seen == batch.count and total_size_seen == batch.size:
+                    if publish_files is not None and defer_publish:
+                        saved = publish_files(destination, records)
+                        result.setdefault('saved_files', []).extend(saved)
                     result.update(file_received=True, saved_content_verified=True,
                                   reference_content_verified=not isinstance(batch, batch_files.IncomingBatch),
                                   dfile_done_ack_verified=True)

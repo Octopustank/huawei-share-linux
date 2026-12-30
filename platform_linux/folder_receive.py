@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -173,7 +174,12 @@ def install_probe_hook(module):
         return
 
     def wrapper(*args, **kwargs):
-        return inspect_offer(module, *args, **kwargs)
+        try:
+            return inspect_offer(module, *args, **kwargs)
+        except Exception as error:
+            print(f'[Huawei Share] receive failed: {type(error).__name__}: {error}',
+                  file=sys.stderr, flush=True)
+            raise
 
     module.inspect_offer = wrapper
     module._folder_offer_installed = True
@@ -219,19 +225,50 @@ def _ensure_directory(destination, parts, created, stopped):
     return current
 
 
+def _unique_directory_name(name, reserved):
+    if name not in reserved:
+        reserved.add(name)
+        return name
+    for number in range(1, 10000):
+        candidate = f'{name} ({number})'
+        if candidate not in reserved:
+            reserved.add(candidate)
+            return candidate
+    raise ValueError('too many folder collisions')
+
+
 def publish_files(staging, destination, stopped=None):
-    """Move every staged file into destination, preserving relative directories."""
+    """Move every staged file into destination, preserving relative directories.
+
+    A staged top-level directory that already exists in destination is emitted
+    under a fresh name such as "tree (1)", keeping the whole incoming folder
+    together instead of merging it with the old directory.
+    """
     staging = Path(staging)
     destination = Path(destination).resolve(strict=True)
     if not destination.is_dir():
         raise ValueError('save folder unavailable')
+    entries = list(_staged_files(staging))
+    for _path, parts in entries:
+        folder_paths.split_wire_path('/'.join(parts))
+    with os.scandir(destination) as iterator:
+        reserved = {entry.name for entry in iterator}
+    roots = {}
+    for root in sorted({parts[0] for _path, parts in entries if len(parts) > 1}):
+        roots[root] = _unique_directory_name(root, reserved)
     saved, created = [], []
     try:
-        for path, parts in _staged_files(staging):
+        for path, parts in entries:
             if stopped is not None and stopped.is_set():
                 raise ValueError('receive cancelled')
-            folder_paths.split_wire_path('/'.join(parts))
-            target_dir = _ensure_directory(destination, parts[:-1], created, stopped)
+            if len(parts) > 1:
+                root_name = roots[parts[0]]
+                target_dir = _ensure_directory(destination, (root_name,) + parts[1:-1],
+                                               created, stopped)
+                folder_path = destination / root_name
+            else:
+                target_dir = destination
+                folder_path = None
             size, digest = 0, hashlib.sha256()
             with path.open('rb') as source:
                 while chunk := source.read(1024 * 1024):
@@ -254,7 +291,10 @@ def publish_files(staging, destination, stopped=None):
                     continue
             else:
                 raise ValueError('too many filename collisions')
-            saved.append({'path': str(target), 'bytes': size, 'sha256': digest.hexdigest()})
+            item = {'path': str(target), 'bytes': size, 'sha256': digest.hexdigest()}
+            if folder_path is not None:
+                item['folder'] = str(folder_path)
+            saved.append(item)
         return saved
     except BaseException:
         for item in saved:

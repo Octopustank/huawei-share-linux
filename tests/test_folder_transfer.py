@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -17,6 +19,7 @@ from platform_linux import (batch_receiver, batch_sender, folder_paths,
 
 ROOT = Path(__file__).resolve().parents[1]
 PROBE = ROOT / 'vendor' / 'androp' / 'scripts' / 'huawei-transfer-probe.py'
+RECEIVE_PROBE = ROOT / 'vendor' / 'androp' / 'scripts' / 'huawei-receive-probe.py'
 CHANNELS = ROOT / 'vendor' / 'androp' / 'scripts' / 'huawei-receive-channels.py'
 for entry in (ROOT / 'platform_linux', ROOT / 'vendor' / 'androp' / 'Sources',
               ROOT / 'vendor' / 'androp' / 'scripts', ROOT):
@@ -361,7 +364,7 @@ class FolderReceiveTests(unittest.TestCase):
 
 
 class FolderPublishTests(unittest.TestCase):
-    def test_publish_keeps_layout_and_renames_collisions(self):
+    def test_publish_renames_the_whole_folder_on_collision(self):
         with tempfile.TemporaryDirectory() as folder:
             staging = Path(folder) / 'staging'
             final = Path(folder) / 'final'
@@ -372,13 +375,15 @@ class FolderPublishTests(unittest.TestCase):
             (final / 'tree' / 'a.txt').write_text('old')
             saved = folder_receive.publish_files(staging, final)
             self.assertEqual((final / 'tree' / 'a.txt').read_text(), 'old')
-            self.assertEqual((final / 'tree' / 'a (1).txt').read_text(), 'new')
-            self.assertEqual((final / 'tree' / 'sub' / 'b.txt').read_text(), 'nested')
+            self.assertEqual((final / 'tree (1)' / 'a.txt').read_text(), 'new')
+            self.assertEqual((final / 'tree (1)' / 'sub' / 'b.txt').read_text(), 'nested')
+            self.assertFalse((final / 'tree' / 'sub').exists())
             self.assertEqual(len(saved), 2)
+            self.assertEqual({item['folder'] for item in saved}, {str(final / 'tree (1)')})
             self.assertFalse((staging / 'tree' / 'a.txt').exists())
             self.assertFalse((staging / 'tree' / 'sub' / 'b.txt').exists())
 
-    def test_publish_does_not_follow_symlinked_directory(self):
+    def test_publish_renames_folder_past_existing_symlink(self):
         with tempfile.TemporaryDirectory() as folder:
             staging = Path(folder) / 'staging'
             final = Path(folder) / 'final'
@@ -387,9 +392,99 @@ class FolderPublishTests(unittest.TestCase):
             final.mkdir(); outside.mkdir()
             (staging / 'tree' / 'a.txt').write_text('data')
             os.symlink(outside, final / 'tree')
-            with self.assertRaises(ValueError):
-                folder_receive.publish_files(staging, final)
+            saved = folder_receive.publish_files(staging, final)
+            self.assertEqual((final / 'tree (1)' / 'a.txt').read_text(), 'data')
+            self.assertTrue((final / 'tree').is_symlink())
+            self.assertEqual(saved[0]['path'], str(final / 'tree (1)' / 'a.txt'))
             self.assertEqual(list(outside.iterdir()), [])
+
+    def test_publish_keeps_flat_file_collision_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            staging = Path(folder) / 'staging'
+            final = Path(folder) / 'final'
+            staging.mkdir(); final.mkdir()
+            (staging / 'notes.txt').write_text('new')
+            (final / 'notes.txt').write_text('old')
+            saved = folder_receive.publish_files(staging, final)
+            self.assertEqual((final / 'notes.txt').read_text(), 'old')
+            self.assertEqual((final / 'notes (1).txt').read_text(), 'new')
+            self.assertNotIn('folder', saved[0])
+
+    def stream_transfer(self, staging, final, entries, close_before_done=False):
+        probe = load_module('probe_folder_stream_test', PROBE)
+        channels = load_module('channels_folder_stream_test', CHANNELS)
+        key = bytes(range(32))
+        total = sum(len(content) for _name, content in entries)
+        batch = probe.batch_files.IncomingBatch(len(entries), total)
+        left, right = socket.socketpair()
+        process = SimpleNamespace(stdin=left.makefile('wb'), stdout=left.makefile('rb'))
+        right.sendall(probe.dfile_settings())
+        manifest = struct.pack('!H', len(entries))
+        for file_id, (name, content) in enumerate(entries, 1):
+            encoded = name.encode('utf-8')
+            manifest += struct.pack('!HQH', file_id, len(content), len(encoded)) + encoded
+        right.sendall(probe.dfile_encrypt_control(key, probe.dfile_packet(1, 0, 1, manifest)))
+        for file_id, (_name, content) in enumerate(entries, 1):
+            chunks = [content[offset:offset + 1422] for offset in range(0, len(content), 1422)]
+            for sequence, chunk in enumerate(chunks):
+                end = sequence == len(chunks) - 1
+                flags = 3 if end else (0 if sequence == 0 else 1)
+                right.sendall(batch_sender._data_chunk(
+                    probe, key, chunk, sequence, flags, file_id, 1))
+        if close_before_done:
+            right.shutdown(socket.SHUT_WR)
+        else:
+            right.sendall(probe.dfile_encrypt_control(key, probe.dfile_packet(7, 0, 1, b'')))
+        result = {'preview_ack_sent': True}
+        reader = batch_receiver.receive(
+            probe, SimpleNamespace(decrypt_data_chunk=channels.decrypt_data_chunk),
+            process, key, batch, staging, result, lambda: None,
+            publish_files=lambda tree, _records: folder_receive.publish_files(tree, final))
+        try:
+            for _ in range(200):
+                try:
+                    next(reader)
+                except StopIteration:
+                    break
+            else:
+                self.fail('receiver did not finish')
+        finally:
+            for handle in (process.stdin, process.stdout):
+                try:
+                    handle.close()
+                except OSError:
+                    pass
+            left.close()
+            right.close()
+        return result
+
+    def test_folder_is_published_once_after_completion(self):
+        with tempfile.TemporaryDirectory() as folder:
+            staging = Path(folder) / 'staging'
+            final = Path(folder) / 'final'
+            (final / 'tree').mkdir(parents=True)
+            (final / 'tree' / 'a.txt').write_text('old')
+            result = self.stream_transfer(staging, final, [
+                ('tree/a.txt', b'new'), ('tree/sub/b.txt', b'nested')])
+            self.assertTrue(result['dfile_done_ack_verified'])
+            self.assertEqual((final / 'tree' / 'a.txt').read_text(), 'old')
+            self.assertEqual((final / 'tree (1)' / 'a.txt').read_bytes(), b'new')
+            self.assertEqual((final / 'tree (1)' / 'sub' / 'b.txt').read_bytes(), b'nested')
+            saved = result['saved_files']
+            self.assertEqual(len(saved), 2)
+            self.assertEqual({item['folder'] for item in saved}, {str(final / 'tree (1)')})
+            self.assertFalse((staging / 'tree' / 'a.txt').exists())
+
+    def test_failed_folder_transfer_leaves_destination_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            staging = Path(folder) / 'staging'
+            final = Path(folder) / 'final'
+            final.mkdir()
+            with self.assertRaises(ValueError):
+                self.stream_transfer(staging, final, [
+                    ('tree/a.txt', b'new'), ('tree/sub/b.txt', b'nested')],
+                    close_before_done=True)
+            self.assertEqual(list(final.iterdir()), [])
 
     def test_publish_rejects_staging_symlink(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -412,6 +507,14 @@ class FolderWiringTests(unittest.TestCase):
         probe = huawei_runtime.protocol('huawei-receive-probe')
         self.assertTrue(getattr(probe, '_folder_offer_installed', False))
         self.assertIs(huawei_runtime.publish_files, folder_receive.publish_files)
+
+    def test_receive_failure_logs_the_underlying_error(self):
+        module = load_module('receive_probe_logging_test', RECEIVE_PROBE)
+        folder_receive.install_probe_hook(module)
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(Exception):
+            module.inspect_offer(SimpleNamespace(), b'', {}, lambda: None)
+        self.assertIn('receive failed:', stderr.getvalue())
 
 
 def load_probe():

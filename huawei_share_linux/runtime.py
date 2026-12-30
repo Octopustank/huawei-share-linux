@@ -267,8 +267,9 @@ def _emit_factory(holder, verbose):
                 except (ValueError, TypeError):
                     pass
         elif event == 'diagnostic':
-            if verbose:
-                print('[Huawei Share] diagnostic: ' + ' '.join(f'{key}={value}' for key, value in data.items()))
+            if verbose or data.get('detail') in ('huawei_receive_failed', 'huawei_send_failed'):
+                print('[Huawei Share] diagnostic: ' + ' '.join(f'{key}={value}' for key, value in data.items()),
+                      flush=True)
         elif event == 'huawei_discovery':
             enabled = bool(data.get('enabled'))
             if discovery_state['enabled'] != enabled:
